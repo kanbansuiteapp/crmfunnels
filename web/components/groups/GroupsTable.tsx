@@ -16,7 +16,7 @@ type ColKey = "origin" | "clicks" | "admins" | "participants" | "scheduled_messa
 const COLS: { key: ColKey; label: string }[] = [
   { key: "origin", label: "Origen" }, { key: "clicks", label: "Clicks" }, { key: "admins", label: "Admins" },
   { key: "participants", label: "Participantes" }, { key: "scheduled_messages", label: "Msg. programados" },
-  { key: "type", label: "Tipo" }, { key: "chat", label: "Chat" }, { key: "capacity", label: "Capacidad" }, { key: "created_at", label: "Creado" },
+  { key: "type", label: "Tipo" }, { key: "chat", label: "Chat" }, { key: "created_at", label: "Creado" },
   { key: "updated_at", label: "Actualización" }, { key: "last_synced_at", label: "Última sincronización" },
 ];
 const TYPES = { group: "Grupo", community: "Comunidad", channel: "Canal" } as const;
