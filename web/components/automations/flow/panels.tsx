@@ -100,7 +100,7 @@ export function StepForm({
   const id = useMemo(() => Math.random().toString(36).slice(2, 8), []);
 
   return (
-    <fieldset disabled={!canEdit} className="space-y-3">
+    <fieldset disabled={!canEdit} style={{ minInlineSize: 0, minWidth: 0, width: "100%" }} className="min-w-0 space-y-3">
       {kind === "send_message" && <MessageForm c={c} set={set} orgId={orgId} canEdit={canEdit} />}
       {kind === "add_tag" && (
         <div>
