@@ -19,10 +19,9 @@ export async function middleware(request: NextRequest) {
     }
   );
 
-  // getUser valida el token con Supabase y refresca la sesión
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
+  // getClaims verifica la firma del JWT en local (sin llamada de red a Supabase) y refresca la sesión si caducó
+  const { data } = await supabase.auth.getClaims();
+  const user = data?.claims ?? null;
 
   const path = request.nextUrl.pathname;
   // /login y los enlaces públicos de Whalink (/w/…) y de campañas (/g/…) no exigen sesión
