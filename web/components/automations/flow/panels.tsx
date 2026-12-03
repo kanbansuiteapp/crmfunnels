@@ -3,7 +3,7 @@
 import { useMemo, useRef, useState } from "react";
 import { createClient } from "@/lib/supabase/client";
 import { STEP_LABELS, type RunWithLog, type Step } from "../types";
-import { MAX_OPTIONS, META, UNITS, UNIT_LABEL, optionCount, type Cfg, type Kind, type Unit } from "./model";
+import { MAX_OPTIONS, META, UNITS, UNIT_LABEL, optionCount, toSeconds, type Cfg, type Kind, type Unit } from "./model";
 
 const input = "nodrag w-full rounded-lg border bg-white px-3 py-2 text-sm outline-none focus:border-indigo-400";
 const label = "mb-1 block text-sm font-semibold";
@@ -170,13 +170,13 @@ export function StepForm({
           <p className={label}>Esperar</p>
           <div className="flex gap-2">
             <input aria-label="Cantidad" type="number" min={1} value={Number(c.amount ?? 1)}
-              onChange={(e) => { const a = Math.max(1, Number(e.target.value) || 1); set({ amount: a, minutes: a * UNITS[(c.unit as Unit) ?? "min"] }); }} className={input} />
+              onChange={(e) => { const a = Math.max(1, Number(e.target.value) || 1); const u = (c.unit as Unit) ?? "min"; set({ amount: a, minutes: a * UNITS[u], seconds: toSeconds(a, u) }); }} className={input} />
             <select aria-label="Unidad" value={String(c.unit ?? "min")}
-              onChange={(e) => { const u = e.target.value as Unit; set({ unit: u, minutes: Number(c.amount ?? 1) * UNITS[u] }); }} className={`${input} max-w-[130px]`}>
+              onChange={(e) => { const u = e.target.value as Unit; const a = Number(c.amount ?? 1); set({ unit: u, minutes: a * UNITS[u], seconds: toSeconds(a, u) }); }} className={`${input} max-w-[130px]`}>
               {(Object.keys(UNITS) as Unit[]).map((u) => <option key={u} value={u}>{UNIT_LABEL[u]}</option>)}
             </select>
           </div>
-          <p className="mt-1 text-xs text-slate-500">Se reanuda con una precisión de hasta un minuto.</p>
+          <p className="mt-1 text-xs text-slate-500">Hasta 40 segundos se espera al instante; más tiempo se reanuda con una precisión de hasta un minuto.</p>
         </div>
       )}
       {kind === "condition" && (
@@ -259,7 +259,7 @@ const STATUS: Record<string, { label: string; cls: string }> = {
 export function RunsPanel({ runs, onClose }: { runs: RunWithLog[]; onClose: () => void }) {
   const [open, setOpen] = useState<string | null>(null);
   const describe = (s: RunWithLog["log"][number]) =>
-    `${s.ok === false ? "✗" : "✓"} ${(s.step === "answer" ? "Respuesta" : STEP_LABELS[s.step as Step["type"]]) ?? (s.step ? META[s.step as Kind]?.label ?? s.step : "Paso")}${s.detail ? ` — ${s.detail}` : ""}${s.error ? ` — ${s.error}` : ""}${s.step === "condition" ? ` — ${s.result ? "se cumple" : "no se cumple"}` : ""}${s.step === "wait" ? ` — ${s.minutes} min` : ""}`;
+    `${s.ok === false ? "✗" : "✓"} ${(s.step === "answer" ? "Respuesta" : STEP_LABELS[s.step as Step["type"]]) ?? (s.step ? META[s.step as Kind]?.label ?? s.step : "Paso")}${s.detail ? ` — ${s.detail}` : ""}${s.error ? ` — ${s.error}` : ""}${s.step === "condition" ? ` — ${s.result ? "se cumple" : "no se cumple"}` : ""}${s.step === "wait" ? ` — ${s.seconds && s.seconds < 60 ? `${s.seconds} s` : `${s.minutes} min`}` : ""}`;
   return (
     <aside className="absolute right-20 top-4 z-10 max-h-[calc(100%-2rem)] w-[360px] overflow-y-auto rounded-2xl border bg-white p-5 shadow-xl" aria-label="Ejecuciones recientes">
       <div className="mb-4 flex items-center justify-between">

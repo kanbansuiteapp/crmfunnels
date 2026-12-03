@@ -7,6 +7,7 @@ type Step = { type: string; config?: Record<string, any>; then?: Step[]; else?: 
 type Db = SupabaseClient;
 
 const MAX_STEPS = 50;
+const SHORT_WAIT_S = 40;
 const nowIso = () => new Date().toISOString();
 
 export async function tick(db: Db, limit = 25): Promise<void> {
@@ -166,9 +167,14 @@ async function execute(db: Db, run: any, initial: Step[]): Promise<void> {
     }
 
     if (step.type === "wait") {
-      const minutes = Math.min(Math.max(Number(step.config?.minutes) || 1, 1), 60 * 24 * 30);
-      log.push({ step: "wait", ok: true, minutes });
-      await save({ status: "waiting", state: queue, resume_at: new Date(Date.now() + minutes * 60_000).toISOString() });
+      const secs = Math.min(Math.max(Number(step.config?.seconds) || (Number(step.config?.minutes) || 1) * 60, 1), 60 * 60 * 24 * 30);
+      log.push({ step: "wait", ok: true, seconds: secs, minutes: Math.round(secs / 6) / 10 });
+      // esperas cortas: se resuelven aquí mismo; las largas las retoma el reloj (se revisa cada minuto)
+      if (secs <= SHORT_WAIT_S) {
+        await new Promise((r) => setTimeout(r, secs * 1000));
+        continue;
+      }
+      await save({ status: "waiting", state: queue, resume_at: new Date(Date.now() + secs * 1000).toISOString() });
       return;
     }
 

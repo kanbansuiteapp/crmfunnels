@@ -41,13 +41,14 @@ export const MAX_OPTIONS = 6;
 export const optionCount = (c: Cfg) => Math.min(Math.max(Number(c.n) || 2, 2), MAX_OPTIONS);
 export const optionHandles = (c: Cfg) => [...Array.from({ length: optionCount(c) }, (_, i) => `o${i}`), "other"];
 
-export const UNITS = { min: 1, h: 60, d: 1440 } as const;
+export const UNITS = { sec: 1 / 60, min: 1, h: 60, d: 1440 } as const;
+export const toSeconds = (amount: number, u: keyof typeof UNITS) => Math.round(amount * UNITS[u] * 60);
 export type Unit = keyof typeof UNITS;
-export const UNIT_LABEL: Record<Unit, string> = { min: "minutos", h: "horas", d: "días" };
+export const UNIT_LABEL: Record<Unit, string> = { sec: "segundos", min: "minutos", h: "horas", d: "días" };
 
 export const defaultConfig = (k: Kind): Cfg =>
   k === "send_message" ? { mode: "text", text: "" }
-  : k === "wait" ? { amount: 5, unit: "min", minutes: 5 }
+  : k === "wait" ? { amount: 5, unit: "min", minutes: 5, seconds: 300 }
   : k === "http_request" ? { method: "POST", url: "" }
   : k === "condition" ? { field: "message_contains", value: "" }
   : k === "question_simple" ? { text: "" }
@@ -63,7 +64,7 @@ export function summary(kind: Kind, c: Cfg, agents: { id: string; name: string }
     case "add_tag": return String(c.name ?? "").trim() ? `Etiqueta: ${c.name}` : null;
     case "move_stage": return String(c.stage_name ?? "").trim() ? `Mover a: ${c.stage_name}` : null;
     case "http_request": return String(c.url ?? "").trim() ? `${c.method ?? "POST"} ${c.url}` : null;
-    case "wait": return `${c.amount ?? 1} ${Number(c.amount ?? 1) === 1 ? ({ min: "minuto", h: "hora", d: "día" } as const)[(c.unit as Unit) ?? "min"] : UNIT_LABEL[(c.unit as Unit) ?? "min"]}`;
+    case "wait": return `${c.amount ?? 1} ${Number(c.amount ?? 1) === 1 ? ({ sec: "segundo", min: "minuto", h: "hora", d: "día" } as const)[(c.unit as Unit) ?? "min"] : UNIT_LABEL[(c.unit as Unit) ?? "min"]}`;
     case "condition": return String(c.value ?? "").trim() ? `${c.field === "has_tag" ? "Tiene la etiqueta" : "Mensaje contiene"}: «${c.value}»` : null;
     case "assign": return agents.find((a) => a.id === c.agent_id)?.name ?? null;
     case "rotator": return META.rotator.blurb;
@@ -81,7 +82,7 @@ export function validateStep(kind: Kind, c: Cfg): string | null {
     case "add_tag": return String(c.name ?? "").trim() ? null : "indica la etiqueta";
     case "move_stage": return String(c.stage_name ?? "").trim() ? null : "indica la etapa";
     case "http_request": return /^https:\/\//i.test(String(c.url ?? "")) ? null : "la URL debe empezar por https://";
-    case "wait": return Number(c.minutes) >= 1 ? null : "indica el tiempo de espera";
+    case "wait": return Number(c.seconds ?? Number(c.minutes) * 60) >= 1 ? null : "indica el tiempo de espera";
     case "condition": return String(c.value ?? "").trim() ? null : "indica qué debe contener";
     case "assign": return c.agent_id ? null : "elige el agente";
     case "question_simple": return String(c.text ?? "").trim() ? null : "escribe la pregunta";

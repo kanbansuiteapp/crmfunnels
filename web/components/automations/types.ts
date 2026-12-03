@@ -55,5 +55,5 @@ export type AutomationRow = {
 
 export type RunWithLog = {
   id: string; status: string; created_at: string;
-  log: { step?: string; ok?: boolean; detail?: string; error?: string; result?: boolean; minutes?: number }[];
+  log: { step?: string; ok?: boolean; detail?: string; error?: string; result?: boolean; minutes?: number; seconds?: number }[];
 };
