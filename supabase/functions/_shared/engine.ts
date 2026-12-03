@@ -34,12 +34,22 @@ export async function tick(db: Db, limit = 25): Promise<void> {
 }
 
 // ───────────── eventos → runs ─────────────
+// Palabras clave separadas por coma/salto de línea/punto y coma: basta con que el mensaje contenga una de ellas.
+// Sin distinguir mayúsculas ni tildes.
+const norm = (v: unknown) => String(v ?? "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().trim();
+function keywordMatches(keyword: unknown, text: unknown): boolean {
+  const words = String(keyword ?? "").split(/[,;\n]+/).map(norm).filter(Boolean);
+  if (!words.length) return true;
+  const t = norm(text);
+  return words.some((w) => t.includes(w));
+}
+
 function matches(a: any, ev: any): boolean {
   const c = a.conditions ?? {};
   const p = ev.payload ?? {};
   switch (ev.type) {
     case "incoming_message":
-      return !c.keyword || String(p.text ?? "").toLowerCase().includes(String(c.keyword).toLowerCase());
+      return keywordMatches(c.keyword, p.text);
     case "tag_added":
       return !c.tag_name || String(p.tag_name ?? "").toLowerCase() === String(c.tag_name).toLowerCase();
     case "webhook":
