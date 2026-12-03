@@ -67,11 +67,24 @@ export function Composer({
     const el = area.current;
     if (!el) return;
     const { selectionStart: a, selectionEnd: b } = el;
-    const next = text.slice(0, a) + mark + text.slice(a, b) + mark + text.slice(b);
+    const n = mark.length;
+    let next: string, from: number, to: number;
+    if (b - a >= 2 * n && text.slice(a, a + n) === mark && text.slice(b - n, b) === mark) {
+      // la selección ya incluye las marcas: se quitan
+      next = text.slice(0, a) + text.slice(a + n, b - n) + text.slice(b);
+      from = a; to = b - 2 * n;
+    } else if (a >= n && text.slice(a - n, a) === mark && text.slice(b, b + n) === mark) {
+      // las marcas rodean la selección: se quitan
+      next = text.slice(0, a - n) + text.slice(a, b) + text.slice(b + n);
+      from = a - n; to = b - n;
+    } else {
+      next = text.slice(0, a) + mark + text.slice(a, b) + mark + text.slice(b);
+      from = a + n; to = b + n;
+    }
     setText(next);
     requestAnimationFrame(() => {
       el.focus();
-      el.setSelectionRange(a + mark.length, b + mark.length);
+      el.setSelectionRange(from, to);
     });
   }
 

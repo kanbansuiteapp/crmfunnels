@@ -2,6 +2,7 @@
 
 import { useEffect, useRef } from "react";
 import type { Message } from "./types";
+import { renderWhatsApp } from "./waFormat";
 
 const clock = (iso: string) =>
   new Date(iso).toLocaleTimeString("en-US", { hour: "2-digit", minute: "2-digit" }); // 01:21 PM, como en la referencia
@@ -65,7 +66,7 @@ export function MessageList({ messages, urls }: { messages: Message[]; urls: Rec
               <div className={`max-w-[72%] rounded-2xl px-3.5 py-2 text-sm ${out ? "rounded-br-sm bg-indigo-500 text-white" : "rounded-bl-sm bg-indigo-50 text-slate-800"}`}>
                 {!out && m.sender_name && <p className="mb-0.5 text-xs font-semibold text-indigo-700">{m.sender_name}</p>}
                 <Media m={m} url={m.media_url ? urls[m.media_url] : undefined} out={out} />
-                {m.content && <p className="whitespace-pre-wrap break-words">{m.content}</p>}
+                {m.content && <p className="whitespace-pre-wrap break-words">{renderWhatsApp(m.content)}</p>}
                 {!m.content && !m.media_type && <p className="italic opacity-70">Mensaje multimedia no disponible</p>}
                 <p className={`mt-1 flex items-center justify-end gap-1 text-[11px] ${out ? "text-indigo-100" : "text-slate-400"}`}>
                   {clock(m.timestamp)}
