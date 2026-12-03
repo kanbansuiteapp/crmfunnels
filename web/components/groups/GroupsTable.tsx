@@ -9,14 +9,14 @@ import { ImportDialog, type Device } from "./ImportDialog";
 export type WaGroup = {
   id: string; name: string; origin: string; type: "group" | "community" | "channel";
   clicks: number; admins: number; participants: number; scheduled_messages: number;
-  capacity: number | null; auto_capacity: boolean; invite_link: string | null; avatar_url: string | null; created_at: string; updated_at: string; last_synced_at: string | null; chat_enabled: boolean;
+  capacity: number | null; auto_capacity: boolean; invite_link: string | null; avatar_url: string | null; created_at: string; updated_at: string; last_synced_at: string | null; chat_enabled: boolean; capacity_alert: "near" | "full" | null;
 };
 
 type ColKey = "origin" | "clicks" | "admins" | "participants" | "scheduled_messages" | "type" | "capacity" | "chat" | "created_at" | "updated_at" | "last_synced_at";
 const COLS: { key: ColKey; label: string }[] = [
   { key: "origin", label: "Origen" }, { key: "clicks", label: "Clicks" }, { key: "admins", label: "Admins" },
   { key: "participants", label: "Participantes" }, { key: "scheduled_messages", label: "Msg. programados" },
-  { key: "type", label: "Tipo" }, { key: "chat", label: "Chat" }, { key: "created_at", label: "Creado" },
+  { key: "type", label: "Tipo" }, { key: "chat", label: "Chat" }, { key: "capacity", label: "Capacidad" }, { key: "created_at", label: "Creado" },
   { key: "updated_at", label: "Actualización" }, { key: "last_synced_at", label: "Última sincronización" },
 ];
 const TYPES = { group: "Grupo", community: "Comunidad", channel: "Canal" } as const;
@@ -93,6 +93,14 @@ export function GroupsTable({ groups, devices, isAdmin }: { groups: WaGroup[]; d
     setChatFor(null);
     router.refresh();
   }
+  async function editMax(g: WaGroup) {
+    const v = prompt(`Máximo de participantes de «${g.name}» (2 a 5000). Déjalo vacío para usar 1024:`, String(g.capacity ?? 1024));
+    if (v === null) return;
+    setErr(null);
+    const { error } = await createClient().rpc("set_group_max", { p_id: g.id, p_max: v.trim() === "" ? null : Number(v) });
+    if (error) return setErr(error.message);
+    router.refresh();
+  }
   const box = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -138,14 +146,32 @@ export function GroupsTable({ groups, devices, isAdmin }: { groups: WaGroup[]; d
             <span className={`absolute top-0.5 h-5 w-5 rounded-full bg-white shadow transition-all ${g.chat_enabled ? "left-[22px]" : "left-0.5"}`} />
           </button>
         );
-      case "capacity":
+      case "capacity": {
+        const max = g.capacity ?? 1024;
+        const pct = Math.min(100, Math.round((g.participants / max) * 100));
+        const full = g.participants >= max;
+        const near = !full && g.participants >= max * 0.9;
         return (
-          <button type="button" role="switch" aria-checked={g.auto_capacity} aria-label={`Capacidad de ${g.name}`} disabled={!isAdmin}
-            onClick={() => toggleCapacity(g.id, !g.auto_capacity)}
-            className={`relative h-6 w-11 rounded-full transition ${g.auto_capacity ? "bg-slate-900" : "bg-slate-200"} disabled:opacity-50`}>
-            <span className={`absolute top-0.5 h-5 w-5 rounded-full bg-white shadow transition-all ${g.auto_capacity ? "left-[22px]" : "left-0.5"}`} />
-          </button>
+          <div className="flex items-center gap-3">
+            <button type="button" role="switch" aria-checked={g.auto_capacity} aria-label={`Capacidad de ${g.name}`} disabled={!isAdmin || g.type === "channel"}
+              title="Al llenarse, las campañas dejan de enviarle gente y te avisamos por WhatsApp"
+              onClick={() => toggleCapacity(g.id, !g.auto_capacity)}
+              className={`relative h-6 w-11 shrink-0 rounded-full transition ${g.auto_capacity ? "bg-slate-900" : "bg-slate-200"} disabled:opacity-50`}>
+              <span className={`absolute top-0.5 h-5 w-5 rounded-full bg-white shadow transition-all ${g.auto_capacity ? "left-[22px]" : "left-0.5"}`} />
+            </button>
+            {g.auto_capacity && (
+              <button type="button" disabled={!isAdmin} onClick={() => editMax(g)} title="Cambiar el máximo" className="text-left text-sm disabled:cursor-default">
+                <span className={`block font-medium ${full ? "text-red-600" : near ? "text-amber-600" : "text-slate-800"}`}>
+                  {g.participants}/{max}{full ? " · Lleno" : near ? " · Casi lleno" : ""}
+                </span>
+                <span className="mt-1 block h-1.5 w-24 overflow-hidden rounded-full bg-slate-200">
+                  <span className={`block h-full ${full ? "bg-red-500" : near ? "bg-amber-500" : "bg-green-500"}`} style={{ width: `${pct}%` }} />
+                </span>
+              </button>
+            )}
+          </div>
         );
+      }
       case "created_at": return day(g.created_at);
       case "updated_at": return day(g.updated_at);
       case "last_synced_at": return g.last_synced_at ? day(g.last_synced_at) : "—";

@@ -574,3 +574,56 @@ export async function runGroupMessages(db: Db): Promise<void> {
     }
   }
 }
+
+
+// ───────────── capacidad de grupos ─────────────
+// Para los grupos con el interruptor "Capacidad": mide cuántos participantes tienen y avisa a los administradores
+// por WhatsApp al llegar al 90 % y al llenarse. Se llama cada minuto; cada grupo se mide como máximo cada 5 min.
+const DEFAULT_MAX = 1024;
+export async function refreshGroupCapacity(db: Db): Promise<void> {
+  const before = new Date(Date.now() - 5 * 60_000).toISOString();
+  const { data: groups } = await db.from("wa_groups")
+    .select("id, organization_id, channel_id, jid, name, capacity, capacity_alert")
+    .eq("auto_capacity", true).in("type", ["group", "community"])
+    .or(`capacity_checked_at.is.null,capacity_checked_at.lt.${before}`)
+    .order("capacity_checked_at", { ascending: true, nullsFirst: true }).limit(15);
+
+  for (const g of groups ?? []) {
+    // se marca como revisado siempre (aunque falle) para que un grupo roto no bloquee a los demás
+    await db.from("wa_groups").update({ capacity_checked_at: nowIso() }).eq("id", g.id);
+    try {
+      const { data: ch } = await db.from("channels").select("api_url, api_key, instance_name, status").eq("id", g.channel_id).single();
+      if (!ch || ch.status !== "connected" || !ch.api_url || !ch.api_key || !ch.instance_name) continue;
+      const r = await fetch(`${ch.api_url.replace(/\/$/, "")}/group/participants/${ch.instance_name}?groupJid=${encodeURIComponent(g.jid)}`, {
+        headers: { apikey: ch.api_key }, signal: AbortSignal.timeout(20_000),
+      });
+      if (!r.ok) continue;
+      const j = await r.json();
+      const parts: any[] = Array.isArray(j) ? j : j?.participants ?? [];
+      if (!parts.length) continue;
+
+      const n = parts.length;
+      const max = g.capacity ?? DEFAULT_MAX;
+      const state = n >= max ? "full" : n >= max * 0.9 ? "near" : null;
+      await db.from("wa_groups").update({
+        participants: n, admins: parts.filter((p) => p.admin).length, last_synced_at: nowIso(), capacity_alert: state,
+      }).eq("id", g.id);
+
+      if (state && state !== g.capacity_alert) await alertGroupCapacity(db, g, n, max, state);
+    } catch (e) {
+      console.error("capacidad", g.id, String(e));
+    }
+  }
+}
+
+async function alertGroupCapacity(db: Db, g: any, n: number, max: number, state: "near" | "full") {
+  const { data: admins } = await db.from("profiles").select("whatsapp").eq("organization_id", g.organization_id).eq("role", "admin").not("whatsapp", "is", null);
+  // se envía desde un número conectado de la empresa
+  const { data: via } = await db.from("channels").select("api_url, api_key, instance_name")
+    .eq("organization_id", g.organization_id).eq("status", "connected").not("instance_name", "is", null).limit(1).maybeSingle();
+  if (!via || !admins?.length) return;
+  const text = state === "full"
+    ? `🚫 El grupo "${g.name}" está lleno (${n}/${max}). Las campañas ya no le envían gente nueva; crea otro grupo y agrégalo a la campaña.`
+    : `⚠️ El grupo "${g.name}" está casi lleno (${n}/${max}). Ve preparando otro grupo para la campaña.`;
+  await Promise.allSettled(admins.map((a: any) => sendText(via, String(a.whatsapp), text)));
+}

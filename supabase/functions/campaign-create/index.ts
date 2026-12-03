@@ -81,7 +81,7 @@ Deno.serve(async (req) => {
 
     const { data: row, error } = await admin.from("wa_groups").upsert({
       organization_id: me.organization_id, channel_id: creator.id, jid, name: subject, origin: "created", type: "group",
-      admins: others.length + 1, participants: others.length + 1, capacity: c.max_participants, invite_link: invite,
+      admins: others.length + 1, participants: others.length + 1, capacity: c.max_participants, auto_capacity: true, invite_link: invite,
       updated_at: new Date().toISOString(), last_synced_at: new Date().toISOString(),
     }, { onConflict: "channel_id,jid" }).select("id").single();
     if (error || !row) throw new Error(error?.message ?? "no se pudo guardar el grupo");
