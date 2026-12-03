@@ -6,7 +6,8 @@ import type { Deal, Stage } from "@/components/kanban/types";
 export default async function PipelinePage({ params }: { params: { id: string } }) {
   const supabase = createClient();
 
-  const [{ data: pipeline }, { data: stages }, { data: deals }, { data: agents }] =
+  const { data: auth } = await supabase.auth.getClaims();
+  const [{ data: pipeline }, { data: stages }, { data: deals }, { data: agents }, { data: me }] =
     await Promise.all([
       supabase.from("pipelines").select("id, name").eq("id", params.id).single(),
       supabase.from("stages").select("id, name, order_position").eq("pipeline_id", params.id),
@@ -15,6 +16,7 @@ export default async function PipelinePage({ params }: { params: { id: string } 
         .select("id, stage_id, title, value, position, assignee_id, contact:contacts(name, phone_number)")
         .eq("pipeline_id", params.id),
       supabase.from("profiles").select("id, name"),
+      supabase.from("profiles").select("role").eq("id", auth?.claims?.sub ?? "").maybeSingle(),
     ]);
 
   if (!pipeline) notFound();
@@ -31,6 +33,7 @@ export default async function PipelinePage({ params }: { params: { id: string } 
         stages={(stages ?? []) as Stage[]}
         initialDeals={(deals ?? []) as unknown as Deal[]}
         agents={agents ?? []}
+        isAdmin={me?.role === "admin"}
       />
     </main>
   );

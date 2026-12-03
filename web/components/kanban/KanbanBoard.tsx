@@ -17,6 +17,7 @@ import { createClient } from "@/lib/supabase/client";
 import { Column } from "./Column";
 import { DealCardView } from "./DealCard";
 import { NewDealForm } from "./NewDealForm";
+import { StageEditor } from "./StageEditor";
 import { stageColor } from "./stageColor";
 import { btnPrimary, SearchBox } from "@/components/settings/kit";
 import type { Agent, Deal, Stage } from "./types";
@@ -26,19 +27,21 @@ type Props = {
   stages: Stage[];
   initialDeals: Deal[];
   agents: Agent[];
+  isAdmin?: boolean;
 };
 
 // ordena por posición dentro de cada etapa
 const sortDeals = (deals: Deal[]) =>
   [...deals].sort((a, b) => a.position - b.position);
 
-export function KanbanBoard({ pipelineId, stages, initialDeals, agents }: Props) {
+export function KanbanBoard({ pipelineId, stages, initialDeals, agents, isAdmin = false }: Props) {
   const supabase = useMemo(() => createClient(), []);
   const [deals, setDeals] = useState<Deal[]>(sortDeals(initialDeals));
   const [activeId, setActiveId] = useState<string | null>(null);
   const [agentFilter, setAgentFilter] = useState<string>("all");
   const [error, setError] = useState<string | null>(null);
   const [showForm, setShowForm] = useState(false);
+  const [editCols, setEditCols] = useState(false);
   const [q, setQ] = useState("");
   const agentNames = useMemo(() => new Map(agents.map((a) => [a.id, a.name])), [agents]);
 
@@ -150,10 +153,19 @@ export function KanbanBoard({ pipelineId, stages, initialDeals, agents }: Props)
           Limpiar todos los filtros
         </button>
         {error && <span className="text-sm text-red-600" role="alert">{error}</span>}
-        <button onClick={() => setShowForm(true)} className={`${btnPrimary} ml-auto`}>
+        {isAdmin && (
+          <button onClick={() => setEditCols(true)} className="ml-auto rounded-md border border-slate-200 bg-white px-4 py-2.5 text-sm font-medium text-slate-700 hover:bg-slate-50">
+            ✎ Editar columnas
+          </button>
+        )}
+        <button onClick={() => setShowForm(true)} className={`${btnPrimary} ${isAdmin ? "" : "ml-auto"}`}>
           <span className="text-lg leading-none">+</span> Nuevo deal
         </button>
       </div>
+      {editCols && (
+        <StageEditor pipelineId={pipelineId} stages={stages} onClose={() => setEditCols(false)} onChanged={reload}
+          counts={deals.reduce<Record<string, number>>((m, d) => { m[d.stage_id] = (m[d.stage_id] ?? 0) + 1; return m; }, {})} />
+      )}
       {showForm && (
         <NewDealForm
           pipelineId={pipelineId}
