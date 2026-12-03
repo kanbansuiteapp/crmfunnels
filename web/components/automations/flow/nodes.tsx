@@ -3,7 +3,7 @@
 import { createContext, useContext } from "react";
 import { Handle, Position, type NodeProps } from "@xyflow/react";
 import { TRIGGERS } from "../types";
-import { META, NODE_W, validateStep, type Cfg, type Kind, type NoteNodeData, type PickerData, type StepNodeData, type TriggerData } from "./model";
+import { META, NODE_W, optionCount, validateStep, type Cfg, type Kind, type NoteNodeData, type PickerData, type StepNodeData, type TriggerData } from "./model";
 import { PickerBody, StepForm } from "./panels";
 
 // Lo que los nodos necesitan del editor
@@ -93,6 +93,13 @@ export function StepNode({ id, data, selected }: NodeProps) {
         <>
           <OutRow id={id} handle="yes" label="Sí" color="font-semibold text-emerald-600" />
           <OutRow id={id} handle="no" label="No" color="font-semibold text-amber-600" />
+        </>
+      ) : d.kind === "question_multiple" ? (
+        <>
+          {Array.from({ length: optionCount(d.config) }, (_, i) => (
+            <OutRow key={i} id={id} handle={`o${i}`} label={`${i + 1}. ${String(d.config[`opt${i + 1}`] ?? "").trim() || "Opción"}`} color="font-semibold text-indigo-600" />
+          ))}
+          <OutRow id={id} handle="other" label="Otra respuesta" color="font-semibold text-amber-600" />
         </>
       ) : (
         <OutRow id={id} handle="next" label="Próximo paso" />

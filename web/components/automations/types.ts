@@ -1,8 +1,9 @@
 export type Step = {
-  type: "send_message" | "add_tag" | "move_stage" | "http_request" | "wait" | "condition" | "assign" | "rotator" | "ai";
+  type: "send_message" | "add_tag" | "move_stage" | "http_request" | "wait" | "condition" | "assign" | "rotator" | "ai" | "question_simple" | "question_multiple";
   config: Record<string, string | number>;
   then?: Step[];
   else?: Step[];
+  branches?: Record<string, Step[]>;
 };
 
 export type Trigger = "incoming_message" | "tag_added" | "inactivity" | "webhook";
@@ -41,6 +42,8 @@ export const STEP_LABELS: Record<Step["type"], string> = {
   assign: "Asignar conversación",
   rotator: "Rotador",
   ai: "Asignar asistente de IA",
+  question_simple: "Pregunta simple",
+  question_multiple: "Pregunta múltiple",
 };
 
 export type Folder = { id: string; name: string };

@@ -3,7 +3,7 @@
 import { useMemo, useRef, useState } from "react";
 import { createClient } from "@/lib/supabase/client";
 import { STEP_LABELS, type RunWithLog, type Step } from "../types";
-import { META, UNITS, UNIT_LABEL, type Cfg, type Kind, type Unit } from "./model";
+import { MAX_OPTIONS, META, UNITS, UNIT_LABEL, optionCount, type Cfg, type Kind, type Unit } from "./model";
 
 const input = "nodrag w-full rounded-lg border bg-white px-3 py-2 text-sm outline-none focus:border-indigo-400";
 const label = "mb-1 block text-sm font-semibold";
@@ -99,6 +99,47 @@ export function StepForm({
   return (
     <fieldset disabled={!canEdit} style={{ minInlineSize: 0, minWidth: 0, width: "100%" }} className="min-w-0 space-y-3">
       {kind === "send_message" && <MessageForm c={c} set={set} orgId={orgId} canEdit={canEdit} />}
+      {kind === "question_simple" && (
+        <div>
+          <label htmlFor={`q${id}`} className={label}>Pregunta</label>
+          <textarea id={`q${id}`} rows={3} maxLength={1000} value={String(c.text ?? "")} onChange={(e) => set({ text: e.target.value })}
+            placeholder="Ej. ¿Cuál es tu nombre completo?" className={`${input} nowheel resize-none`} />
+          <p className="mt-1 text-xs text-slate-500">El flujo espera la respuesta del contacto (hasta 3 días). Úsala después con <code>{"{{answer}}"}</code> o en una condición.</p>
+        </div>
+      )}
+      {kind === "question_multiple" && (() => {
+        const n = optionCount(c);
+        return (
+          <div>
+            <label htmlFor={`q${id}`} className={label}>Pregunta</label>
+            <textarea id={`q${id}`} rows={2} maxLength={1000} value={String(c.text ?? "")} onChange={(e) => set({ text: e.target.value })}
+              placeholder="Ej. ¿Qué te interesa?" className={`${input} nowheel resize-none`} />
+            <p className="mb-1 mt-3 text-sm font-semibold">Opciones</p>
+            <div className="space-y-2">
+              {Array.from({ length: n }, (_, i) => (
+                <div key={i} className="flex items-center gap-2">
+                  <span className="w-5 text-right text-xs text-slate-500">{i + 1}.</span>
+                  <input aria-label={`Opción ${i + 1}`} maxLength={60} value={String(c[`opt${i + 1}`] ?? "")} onChange={(e) => set({ [`opt${i + 1}`]: e.target.value })}
+                    placeholder={`Opción ${i + 1}`} className={input} />
+                  {n > 2 && (
+                    <button type="button" aria-label={`Quitar opción ${i + 1}`} className="nodrag text-slate-400 hover:text-red-600"
+                      onClick={() => {
+                        const next: Cfg = { ...c, n: n - 1 };
+                        for (let k = i + 1; k < n; k++) next[`opt${k}`] = String(c[`opt${k + 1}`] ?? "");
+                        delete next[`opt${n}`];
+                        set(next);
+                      }}>✕</button>
+                  )}
+                </div>
+              ))}
+            </div>
+            {n < MAX_OPTIONS && (
+              <button type="button" onClick={() => set({ n: n + 1, [`opt${n + 1}`]: "" })} className="nodrag mt-2 text-sm font-medium text-indigo-600 hover:underline">+ Agregar opción</button>
+            )}
+            <p className="mt-2 text-xs text-slate-500">El contacto responde con el número o el texto de la opción. Cada opción tiene su salida; «Otra respuesta» recoge cualquier otra cosa.</p>
+          </div>
+        );
+      })()}
       {kind === "add_tag" && (
         <div>
           <label htmlFor={`t${id}`} className={label}>Etiqueta</label>
@@ -179,6 +220,12 @@ export function PickerBody({ onPick }: { onPick: (k: Kind) => void }) {
       <h3 className="mb-2 text-sm font-semibold">Texto</h3>
       <div className="mb-4 flex flex-wrap gap-2"><Chip kind="send_message" onPick={() => onPick("send_message")} /></div>
 
+      <h3 className="mb-2 text-sm font-semibold">Preguntas</h3>
+      <div className="mb-4 flex flex-wrap gap-2">
+        <Chip kind="question_multiple" text="Múltiple" onPick={() => onPick("question_multiple")} />
+        <Chip kind="question_simple" text="Simple" onPick={() => onPick("question_simple")} />
+      </div>
+
       <h3 className="mb-2 text-sm font-semibold">Acciones</h3>
       <div className="flex flex-wrap gap-2">
         <Chip kind="wait" onPick={() => onPick("wait")} />
@@ -205,12 +252,14 @@ const STATUS: Record<string, { label: string; cls: string }> = {
   failed: { label: "Falló", cls: "bg-red-100 text-red-800" },
   waiting: { label: "En espera", cls: "bg-amber-100 text-amber-800" },
   running: { label: "Ejecutando", cls: "bg-sky-100 text-sky-800" },
+  awaiting_reply: { label: "Esperando respuesta", cls: "bg-violet-100 text-violet-800" },
+  expired: { label: "Sin respuesta", cls: "bg-slate-100 text-slate-600" },
 };
 
 export function RunsPanel({ runs, onClose }: { runs: RunWithLog[]; onClose: () => void }) {
   const [open, setOpen] = useState<string | null>(null);
   const describe = (s: RunWithLog["log"][number]) =>
-    `${s.ok === false ? "✗" : "✓"} ${STEP_LABELS[s.step as Step["type"]] ?? (s.step ? META[s.step as Kind]?.label ?? s.step : "Paso")}${s.detail ? ` — ${s.detail}` : ""}${s.error ? ` — ${s.error}` : ""}${s.step === "condition" ? ` — ${s.result ? "se cumple" : "no se cumple"}` : ""}${s.step === "wait" ? ` — ${s.minutes} min` : ""}`;
+    `${s.ok === false ? "✗" : "✓"} ${(s.step === "answer" ? "Respuesta" : STEP_LABELS[s.step as Step["type"]]) ?? (s.step ? META[s.step as Kind]?.label ?? s.step : "Paso")}${s.detail ? ` — ${s.detail}` : ""}${s.error ? ` — ${s.error}` : ""}${s.step === "condition" ? ` — ${s.result ? "se cumple" : "no se cumple"}` : ""}${s.step === "wait" ? ` — ${s.minutes} min` : ""}`;
   return (
     <aside className="absolute right-20 top-4 z-10 max-h-[calc(100%-2rem)] w-[360px] overflow-y-auto rounded-2xl border bg-white p-5 shadow-xl" aria-label="Ejecuciones recientes">
       <div className="mb-4 flex items-center justify-between">

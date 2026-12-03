@@ -2,12 +2,12 @@ import type { Edge, Node } from "@xyflow/react";
 import type { Trigger } from "../types";
 
 // ───────────── tipos del flujo ─────────────
-export type Kind = "send_message" | "wait" | "add_tag" | "move_stage" | "http_request" | "condition" | "assign" | "rotator" | "ai";
+export type Kind = "send_message" | "wait" | "add_tag" | "move_stage" | "http_request" | "condition" | "assign" | "rotator" | "ai" | "question_simple" | "question_multiple";
 export type Cfg = Record<string, string | number>;
 export type Pos = { x: number; y: number };
 
 // El árbol que entiende el motor (supabase/functions/_shared/engine.ts). `pos` es solo de la interfaz.
-export type TreeStep = { type: Kind; config?: Cfg; then?: TreeStep[]; else?: TreeStep[]; pos?: Pos };
+export type TreeStep = { type: Kind; config?: Cfg; then?: TreeStep[]; else?: TreeStep[]; branches?: Record<string, TreeStep[]>; pos?: Pos };
 export type NoteData = { id: string; text: string; pos: Pos };
 export type Tree = { steps: TreeStep[]; trigger_pos?: Pos; notes?: NoteData[] };
 
@@ -32,7 +32,14 @@ export const META: Record<Kind, { label: string; icon: string; blurb: string }> 
   assign: { label: "Asignar conversación", icon: "👤", blurb: "Asigna el chat a un agente concreto." },
   rotator: { label: "Rotador", icon: "🔄", blurb: "Reparte el chat al agente con menos conversaciones abiertas." },
   ai: { label: "Asignar asistente de IA", icon: "🤖", blurb: "Activa el asistente de IA del canal en este chat." },
+  question_simple: { label: "Pregunta simple", icon: "❔", blurb: "Hace una pregunta y espera la respuesta del contacto (queda en {{answer}})." },
+  question_multiple: { label: "Pregunta múltiple", icon: "🔢", blurb: "Ofrece opciones numeradas y sigue por la rama que elija el contacto." },
 };
+
+// preguntas múltiples: entre 2 y 6 opciones (opt1..opt6); cada una tiene su salida "o0".."o5" y hay una salida "other"
+export const MAX_OPTIONS = 6;
+export const optionCount = (c: Cfg) => Math.min(Math.max(Number(c.n) || 2, 2), MAX_OPTIONS);
+export const optionHandles = (c: Cfg) => [...Array.from({ length: optionCount(c) }, (_, i) => `o${i}`), "other"];
 
 export const UNITS = { min: 1, h: 60, d: 1440 } as const;
 export type Unit = keyof typeof UNITS;
@@ -43,6 +50,8 @@ export const defaultConfig = (k: Kind): Cfg =>
   : k === "wait" ? { amount: 5, unit: "min", minutes: 5 }
   : k === "http_request" ? { method: "POST", url: "" }
   : k === "condition" ? { field: "message_contains", value: "" }
+  : k === "question_simple" ? { text: "" }
+  : k === "question_multiple" ? { text: "", n: 2, opt1: "", opt2: "" }
   : {};
 
 // ───────────── resumen y validación de cada nodo ─────────────
@@ -59,6 +68,8 @@ export function summary(kind: Kind, c: Cfg, agents: { id: string; name: string }
     case "assign": return agents.find((a) => a.id === c.agent_id)?.name ?? null;
     case "rotator": return META.rotator.blurb;
     case "ai": return META.ai.blurb;
+    case "question_simple":
+    case "question_multiple": return String(c.text ?? "").trim() || null;
   }
 }
 
@@ -73,6 +84,10 @@ export function validateStep(kind: Kind, c: Cfg): string | null {
     case "wait": return Number(c.minutes) >= 1 ? null : "indica el tiempo de espera";
     case "condition": return String(c.value ?? "").trim() ? null : "indica qué debe contener";
     case "assign": return c.agent_id ? null : "elige el agente";
+    case "question_simple": return String(c.text ?? "").trim() ? null : "escribe la pregunta";
+    case "question_multiple":
+      if (!String(c.text ?? "").trim()) return "escribe la pregunta";
+      return Array.from({ length: optionCount(c) }, (_, i) => String(c[`opt${i + 1}`] ?? "").trim()).every(Boolean) ? null : "completa todas las opciones";
     default: return null;
   }
 }
@@ -103,6 +118,15 @@ export function treeToGraph(tree: Tree, trigger: Omit<TriggerData, "set"> & { se
       r = place(no, id, "no", depth + 1, Math.max(r, row + 1));
       return Math.max(r, row + 1);
     }
+    if (s.type === "question_multiple") {
+      // cada opción (y "otra respuesta") lleva su propia rama; los pasos que seguían se copian a todas
+      let r = row;
+      optionHandles(s.config ?? {}).forEach((h, i) => {
+        r = place([...(s.branches?.[h === "other" ? "other" : h.slice(1)] ?? []), ...rest], id, h, depth + 1, Math.max(r, row + i));
+        r = Math.max(r, row + i + 1);
+      });
+      return r;
+    }
     return place(rest, id, "next", depth + 1, row);
   }
   place(tree.steps ?? [], "trigger", "next", 1, 0);
@@ -128,6 +152,11 @@ export function graphToTree(nodes: Node[], edges: Edge[]): { tree: Tree; orphans
     const pos = { x: Math.round(node.position.x), y: Math.round(node.position.y) };
     if (d.kind === "condition") {
       return [{ type: "condition", config: d.config, pos, then: chain(node.id, "yes"), else: chain(node.id, "no") }];
+    }
+    if (d.kind === "question_multiple") {
+      const branches: Record<string, TreeStep[]> = {};
+      for (const h of optionHandles(d.config)) branches[h === "other" ? "other" : h.slice(1)] = chain(node.id, h);
+      return [{ type: "question_multiple", config: d.config, pos, branches }];
     }
     return [{ type: d.kind, config: d.config, pos }, ...chain(node.id, "next")];
   }
@@ -161,7 +190,8 @@ export function createsCycle(edges: Edge[], source: string, target: string): boo
 // Posición libre para un nodo nuevo a la derecha del padre (evita encimarse con otros)
 export function freeSpot(nodes: Node[], parent: Node | undefined, handle: string): Pos {
   const base = parent ?? { position: { x: 0, y: 0 } };
-  const dy = handle === "yes" ? -120 : handle === "no" ? 160 : 0;
+  const opt = /^o(\d)$/.exec(handle);
+  const dy = handle === "yes" ? -120 : handle === "no" ? 160 : opt ? Number(opt[1]) * 200 - 100 : handle === "other" ? 600 : 0;
   const x = base.position.x + COL;
   let y = base.position.y + dy;
   while (nodes.some((nd) => Math.abs(nd.position.x - x) < NODE_W && Math.abs(nd.position.y - y) < 230)) y += 250;

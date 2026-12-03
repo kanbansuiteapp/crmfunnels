@@ -13,7 +13,7 @@ import { FlowContext, NoteNode, PickerNode, StepNode, TriggerNode, type FlowCtx 
 import { RunsPanel } from "./panels";
 import { TriggerModal } from "./TriggerModal";
 import {
-  createsCycle, defaultConfig, freeSpot, graphToTree, META, treeToGraph, validateStep,
+  createsCycle, defaultConfig, freeSpot, graphToTree, META, optionHandles, treeToGraph, validateStep,
   type Cfg, type Kind, type PickerData, type StepNodeData, type Tree, type TriggerData,
 } from "./model";
 
@@ -118,7 +118,7 @@ function Editor({ automation, folders, runs, agents, isAdmin, tags, hooks, orgId
     const data = node.data as StepNodeData;
     // una condición arrastra sus dos ramas; un paso normal deja unido el anterior con el siguiente
     const doomed = new Set([id]);
-    if (data.kind === "condition") {
+    if (data.kind === "condition" || data.kind === "question_multiple") {
       const stack = [id];
       while (stack.length) {
         const cur = stack.pop()!;
@@ -127,7 +127,7 @@ function Editor({ automation, folders, runs, agents, isAdmin, tags, hooks, orgId
       if (doomed.size > 1 && !confirm(`Se eliminarán también los ${doomed.size - 1} pasos de sus ramas. ¿Continuar?`)) return;
     }
     const incoming = edges.find((e) => e.target === id && e.source !== PICKER);
-    const next = data.kind === "condition" ? undefined : edges.find((e) => e.source === id && (e.sourceHandle ?? "next") === "next" && e.target !== PICKER);
+    const next = data.kind === "condition" || data.kind === "question_multiple" ? undefined : edges.find((e) => e.source === id && (e.sourceHandle ?? "next") === "next" && e.target !== PICKER);
     setNodes((ns) => ns.filter((n) => !doomed.has(n.id)));
     setEdges((es) => {
       const kept = es.filter((e) => !doomed.has(e.source) && !doomed.has(e.target));
@@ -158,6 +158,12 @@ function Editor({ automation, folders, runs, agents, isAdmin, tags, hooks, orgId
 
   const setConfig = (id: string, config: Cfg) => {
     setNodes((ns) => ns.map((n) => (n.id === id ? { ...n, data: { ...n.data, config, invalid: false } } : n)));
+    // si una pregunta pierde opciones, se sueltan las conexiones de las salidas que ya no existen
+    const node = nodes.find((n) => n.id === id);
+    if ((node?.data as StepNodeData | undefined)?.kind === "question_multiple") {
+      const valid = new Set(optionHandles(config));
+      setEdges((es) => es.filter((e) => e.source !== id || !e.sourceHandle || valid.has(e.sourceHandle)));
+    }
     touch();
   };
 

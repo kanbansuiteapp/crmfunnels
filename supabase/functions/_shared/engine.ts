@@ -3,7 +3,7 @@
 import type { SupabaseClient } from "npm:@supabase/supabase-js@2";
 import { mediaTypeOf, sendContact, sendMedia, sendPoll, sendText, toBase64 } from "./provider.ts";
 
-type Step = { type: string; config?: Record<string, any>; then?: Step[]; else?: Step[] };
+type Step = { type: string; config?: Record<string, any>; then?: Step[]; else?: Step[]; branches?: Record<string, Step[]> };
 type Db = SupabaseClient;
 
 const MAX_STEPS = 50;
@@ -61,7 +61,69 @@ function matches(a: any, ev: any): boolean {
   }
 }
 
+// Una pregunta espera respuesta máx. 3 días; pasado ese tiempo el run se descarta
+const ANSWER_TTL_MS = 3 * 24 * 3600_000;
+const MAX_OPTIONS = 6;
+
+// Si el contacto tiene una pregunta pendiente, su mensaje es la respuesta (y no dispara otras automatizaciones).
+async function resumeAnswered(db: Db, ev: any): Promise<boolean> {
+  if (ev.type !== "incoming_message" || !ev.contact_id) return false;
+  await db.from("automation_runs").update({ status: "expired" })
+    .eq("contact_id", ev.contact_id).eq("status", "awaiting_reply")
+    .lt("created_at", new Date(Date.now() - ANSWER_TTL_MS).toISOString());
+
+  const { data: pending } = await db.from("automation_runs").select("id")
+    .eq("contact_id", ev.contact_id).eq("status", "awaiting_reply")
+    .order("created_at", { ascending: false }).limit(1).maybeSingle();
+  if (!pending) return false;
+
+  // reclamar el run (si otro proceso ya lo tomó, no hace nada)
+  const { data: run } = await db.from("automation_runs").update({ status: "running" })
+    .eq("id", pending.id).eq("status", "awaiting_reply").select("*").maybeSingle();
+  if (!run) return true;
+
+  const answer = String(ev.payload?.text ?? "").trim();
+  const p = run.context?.pending ?? {};
+  let queue: Step[] = run.state ?? [];
+  const log: any[] = [...(run.log ?? [])];
+  let chosen = "";
+
+  if (p.kind === "multiple") {
+    const options: string[] = p.options ?? [];
+    const idx = matchOption(answer, options);
+    chosen = idx >= 0 ? String(idx) : "other";
+    queue = [...((p.branches ?? {})[chosen] ?? []), ...queue];
+    log.push({ step: "answer", ok: true, detail: idx >= 0 ? `eligió «${options[idx]}»` : `otra respuesta «${answer.slice(0, 60)}»` });
+  } else {
+    log.push({ step: "answer", ok: true, detail: `respondió «${answer.slice(0, 60)}»` });
+  }
+
+  const context = { ...(run.context ?? {}), text: answer, answer, pending: null };
+  await db.from("automation_runs").update({ log, context }).eq("id", run.id);
+  try {
+    await execute(db, { ...run, log, context }, queue);
+  } catch (e) {
+    await db.from("automation_runs").update({ status: "failed" }).eq("id", run.id);
+    console.error("run", run.id, e);
+  }
+  return true;
+}
+
+// número (1..N) o texto de la opción; -1 si no coincide con ninguna
+function matchOption(answer: string, options: string[]): number {
+  const a = norm(answer);
+  if (!a) return -1;
+  if (/^\d{1,2}$/.test(a)) {
+    const n = Number(a);
+    return n >= 1 && n <= options.length ? n - 1 : -1;
+  }
+  const exact = options.findIndex((o) => norm(o) === a);
+  if (exact >= 0) return exact;
+  return options.findIndex((o) => norm(o) && a.includes(norm(o)));
+}
+
 async function handleEvent(db: Db, ev: any): Promise<void> {
+  if (await resumeAnswered(db, ev)) return;
   const { data: autos } = await db.from("automations").select("*")
     .eq("organization_id", ev.organization_id).eq("trigger_type", ev.type).eq("enabled", true);
 
@@ -110,6 +172,27 @@ async function execute(db: Db, run: any, initial: Step[]): Promise<void> {
       return;
     }
 
+    if (step.type === "question_simple" || step.type === "question_multiple") {
+      const cfg = step.config ?? {};
+      const multiple = step.type === "question_multiple";
+      const options = multiple
+        ? Array.from({ length: Math.min(Number(cfg.n) || 0, MAX_OPTIONS) }, (_, i) => String(cfg[`opt${i + 1}`] ?? "").trim()).filter(Boolean)
+        : [];
+      try {
+        if (multiple && options.length < 2) throw new Error("la pregunta necesita al menos 2 opciones");
+        const text = multiple ? `${String(cfg.text ?? "").trim()}\n\n${options.map((o, i) => `${i + 1}. ${o}`).join("\n")}` : String(cfg.text ?? "");
+        const detail = await runAction(db, { type: "send_message", config: { mode: "text", text } }, contact, run);
+        log.push({ step: step.type, ok: true, detail: `${detail} · esperando respuesta` });
+      } catch (e) {
+        log.push({ step: step.type, ok: false, error: String(e instanceof Error ? e.message : e) });
+        await save({ status: "failed", state: [] });
+        return;
+      }
+      const pending = multiple ? { kind: "multiple", options, branches: step.branches ?? {} } : { kind: "simple" };
+      await save({ status: "awaiting_reply", state: queue, resume_at: null, context: { ...(run.context ?? {}), pending } });
+      return;
+    }
+
     if (step.type === "condition") {
       const ok = await evalCondition(db, step.config ?? {}, contact, run.context ?? {});
       log.push({ step: "condition", ok: true, result: ok });
@@ -140,10 +223,11 @@ async function evalCondition(db: Db, c: Record<string, any>, contact: any, ctx: 
   return false;
 }
 
-const render = (tpl: string, contact: any) =>
+const render = (tpl: string, contact: any, answer = "") =>
   String(tpl ?? "")
     .replaceAll("{{name}}", contact?.name ?? "")
-    .replaceAll("{{phone}}", contact?.phone_number ?? "");
+    .replaceAll("{{phone}}", contact?.phone_number ?? "")
+    .replaceAll("{{answer}}", answer);
 
 async function runAction(db: Db, step: Step, contact: any, run: any): Promise<string> {
   const cfg = step.config ?? {};
@@ -151,7 +235,7 @@ async function runAction(db: Db, step: Step, contact: any, run: any): Promise<st
 
   switch (step.type) {
     case "send_message": {
-      const text = render(cfg.text, contact).trim();
+      const text = render(cfg.text, contact, String(run?.context?.answer ?? "")).trim();
       const conv = await ensureConversation(db, contact);
 
       if (cfg.media_path) {
