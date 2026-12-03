@@ -48,6 +48,59 @@ async function saveMedia(conversationId: string, channelId: string, keyId: strin
   }).eq("id", msg.id);
 }
 
+
+// Mensajes de grupos: solo se guardan los de los grupos con el chat activado (el RPC lo decide)
+async function onGroupMessage(channelId: string, data: any) {
+  const jid: string = data.key.remoteJid;
+  const m = data.message ?? {};
+  const content: string | null =
+    m.conversation ?? m.extendedTextMessage?.text ?? m.imageMessage?.caption ?? m.videoMessage?.caption ?? m.documentMessage?.caption ?? null;
+  const mediaNode = m.imageMessage ?? m.audioMessage ?? m.videoMessage ?? m.documentMessage ?? m.stickerMessage ?? null;
+  const kind: MediaType | null = m.imageMessage ? "image" : m.audioMessage ? "audio" : m.videoMessage ? "video"
+    : m.documentMessage ? "document" : m.stickerMessage ? "sticker" : null;
+  if (!content && !kind) return json({ ok: true, ignored: "empty" });
+  if (!data.key?.id) return json({ ok: true, ignored: "no-id" });
+
+  const ts = Number(data.messageTimestamp);
+  const { data: id, error } = await admin.rpc("ingest_group_message", {
+    p_channel: channelId, p_jid: jid, p_wa_id: String(data.key.id), p_sender_jid: data.key.participant ?? null,
+    p_sender_name: data.pushName ?? null, p_content: content, p_out: !!data.key.fromMe,
+    p_ts: ts ? new Date((ts > 1e12 ? ts : ts * 1000)).toISOString() : new Date().toISOString(),
+  });
+  if (error) return json({ error: error.message }, 500);
+  if (!id) return json({ ok: true, ignored: "group-chat-off-or-duplicate" });
+
+  if (kind) {
+    const job = saveGroupMedia(id as string, channelId, String(data.key.id), kind, { ...mediaNode, base64: data.message?.base64 ?? mediaNode?.base64 })
+      .catch((e) => console.error("group media", String(e)));
+    // @ts-ignore EdgeRuntime existe en el runtime de Supabase
+    if (typeof EdgeRuntime !== "undefined") EdgeRuntime.waitUntil(job); else await job;
+  }
+  return json({ ok: true, group: true });
+}
+
+async function saveGroupMedia(messageId: string, channelId: string, keyId: string, kind: MediaType, node: any) {
+  const { data: ch } = await admin.from("channels").select("api_url, api_key, instance_name").eq("id", channelId).single();
+  const { data: row } = await admin.from("group_chat_messages").select("organization_id, group_id").eq("id", messageId).single();
+  if (!ch || !row) return;
+  const { data: room } = await admin.rpc("storage_has_room", { p_org: row.organization_id });
+  if (room === false) {
+    await admin.rpc("bump_storage_hits", { p_org: row.organization_id });
+    return;
+  }
+  const mime0 = String(node?.mimetype ?? "").split(";")[0] || undefined;
+  const got = await fetchIncomingMedia(ch, keyId, node?.base64, mime0);
+  if (got.bytes.length === 0 || got.bytes.length > MAX_BYTES) throw new Error("archivo vacío o demasiado grande");
+  const mime = (got.mime || "application/octet-stream").split(";")[0];
+  const ext = EXT[mime] ?? (node?.fileName?.split(".").pop() ?? "bin").replace(/[^a-z0-9]/gi, "").slice(0, 5);
+  const path = `${row.organization_id}/groups/${row.group_id}/${crypto.randomUUID()}.${ext}`;
+  const up = await admin.storage.from("chat-media").upload(path, got.bytes, { contentType: mime });
+  if (up.error) throw new Error(up.error.message);
+  await admin.from("group_chat_messages").update({
+    media_url: path, media_type: kind, media_mime: mime, media_name: String(node?.fileName ?? got.name ?? "").slice(0, 120) || null,
+  }).eq("id", messageId);
+}
+
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
 
@@ -104,6 +157,7 @@ Deno.serve(async (req) => {
   if (event !== "messages.upsert") return json({ ok: true, ignored: event });
 
   const data = Array.isArray(body.data) ? body.data[0] : body.data;
+  if (data?.key?.remoteJid?.endsWith("@g.us")) return await onGroupMessage(channel.id, data);
   if (!data || data.key?.fromMe) return json({ ok: true, ignored: "own" });
 
   const jid: string = data.key?.remoteJid ?? "";

@@ -1,25 +1,21 @@
 import { redirect } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
+import { GroupChat, type ChatGroup } from "@/components/groups/GroupChat";
 
-// Bandeja de mensajes de grupos, comunidades y canales (no incluye los chats 1 a 1)
+// Bandeja de mensajes de grupos, comunidades y canales (no incluye los chats 1 a 1).
+// Solo aparecen los grupos con el interruptor "Chat" activado en Grupos, Comunidades y Canales.
 export default async function GroupMessagesPage() {
   const supabase = createClient();
-  const { data: auth } = await supabase.auth.getUser();
-  const { data: me } = await supabase.from("profiles").select("role").eq("id", auth.user?.id ?? "").maybeSingle();
+  const { data: auth } = await supabase.auth.getClaims();
+  const uid = auth?.claims?.sub ?? "";
+  const [{ data: me }, { data: groups }] = await Promise.all([
+    supabase.from("profiles").select("role, organization_id").eq("id", uid).maybeSingle(),
+    supabase.from("wa_groups")
+      .select("id, name, type, participants, avatar_url, last_message_at, last_message_preview, channel:channels(name)")
+      .eq("chat_enabled", true).order("last_message_at", { ascending: false, nullsFirst: false }),
+  ]);
   if (!me) redirect("/");
 
-  return (
-    <main className="flex h-full min-h-[calc(100vh-3.5rem)]">
-      <section className="flex w-full max-w-sm shrink-0 flex-col border-r border-slate-200 bg-white" aria-label="Conversaciones de grupos">
-        <div className="p-5">
-          <h1 className="mb-4 text-2xl font-bold text-slate-900">Mensajes</h1>
-          <input type="search" aria-label="Buscar" placeholder="Buscar grupo, comunidad o canal" className="w-full rounded-full border border-slate-300 px-5 py-3 text-base" />
-        </div>
-        <p className="px-6 py-10 text-center text-base text-slate-600">Aún no hay mensajes de grupos, comunidades ni canales.</p>
-      </section>
-      <section className="hidden flex-1 items-center justify-center bg-slate-50 text-base text-slate-500 md:flex">
-        Selecciona una conversación
-      </section>
-    </main>
-  );
+  const initial = (groups ?? []).map((g: any) => ({ ...g, channel_name: g.channel?.name ?? "" })) as ChatGroup[];
+  return <GroupChat initial={initial} isAdmin={me.role === "admin"} orgId={me.organization_id} />;
 }

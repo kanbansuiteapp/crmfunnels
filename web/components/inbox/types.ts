@@ -30,6 +30,7 @@ export type Message = {
   media_type: MediaType | null;
   media_mime: string | null;
   media_name: string | null;
+  sender_name?: string | null; // chats de grupo: quién escribió
 };
 
 export type Member = { id: string; name: string };

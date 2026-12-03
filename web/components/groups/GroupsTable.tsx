@@ -9,14 +9,14 @@ import { ImportDialog, type Device } from "./ImportDialog";
 export type WaGroup = {
   id: string; name: string; origin: string; type: "group" | "community" | "channel";
   clicks: number; admins: number; participants: number; scheduled_messages: number;
-  capacity: number | null; auto_capacity: boolean; invite_link: string | null; avatar_url: string | null; created_at: string; updated_at: string; last_synced_at: string | null;
+  capacity: number | null; auto_capacity: boolean; invite_link: string | null; avatar_url: string | null; created_at: string; updated_at: string; last_synced_at: string | null; chat_enabled: boolean;
 };
 
-type ColKey = "origin" | "clicks" | "admins" | "participants" | "scheduled_messages" | "type" | "capacity" | "created_at" | "updated_at" | "last_synced_at";
+type ColKey = "origin" | "clicks" | "admins" | "participants" | "scheduled_messages" | "type" | "capacity" | "chat" | "created_at" | "updated_at" | "last_synced_at";
 const COLS: { key: ColKey; label: string }[] = [
   { key: "origin", label: "Origen" }, { key: "clicks", label: "Clicks" }, { key: "admins", label: "Admins" },
   { key: "participants", label: "Participantes" }, { key: "scheduled_messages", label: "Msg. programados" },
-  { key: "type", label: "Tipo" }, { key: "capacity", label: "Capacidad" }, { key: "created_at", label: "Creado" },
+  { key: "type", label: "Tipo" }, { key: "chat", label: "Chat" }, { key: "capacity", label: "Capacidad" }, { key: "created_at", label: "Creado" },
   { key: "updated_at", label: "Actualización" }, { key: "last_synced_at", label: "Última sincronización" },
 ];
 const TYPES = { group: "Grupo", community: "Comunidad", channel: "Canal" } as const;
@@ -69,6 +69,30 @@ export function GroupsTable({ groups, devices, isAdmin }: { groups: WaGroup[]; d
     if (error) return setErr(error.message);
     router.refresh();
   }
+  // activar el chat de un grupo: se elige si solo se guarda lo que llegue desde ahora o también el historial anterior
+  const [chatFor, setChatFor] = useState<WaGroup | null>(null);
+  const [chatBusy, setChatBusy] = useState(false);
+  async function setChat(id: string, on: boolean) {
+    setErr(null);
+    const { error } = await createClient().rpc("set_group_chat", { p_id: id, p_on: on });
+    if (error) return setErr(error.message);
+    router.refresh();
+  }
+  async function enableChat(g: WaGroup, history: boolean) {
+    setChatBusy(true);
+    setErr(null);
+    const sb = createClient();
+    const { error } = await sb.rpc("set_group_chat", { p_id: g.id, p_on: true });
+    if (error) { setChatBusy(false); return setErr(error.message); }
+    if (history) {
+      const { data, error: e2 } = await sb.functions.invoke("group-chat", { body: { action: "history", group_id: g.id } });
+      if (e2 || data?.ok === false) setErr(`Chat activado, pero no se pudo traer el historial: ${data?.error ?? "error del proveedor"}`);
+      else setErr(data?.imported ? null : "Chat activado. No se encontró historial anterior en el dispositivo.");
+    }
+    setChatBusy(false);
+    setChatFor(null);
+    router.refresh();
+  }
   const box = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -105,6 +129,15 @@ export function GroupsTable({ groups, devices, isAdmin }: { groups: WaGroup[]; d
         return g.type === "community"
           ? <span className="inline-flex items-center rounded-full bg-slate-900 px-4 py-2 text-base font-medium text-white">👥 <span className="ml-2">Comunidad</span></span>
           : <span className="inline-flex items-center rounded-full bg-slate-100 px-4 py-2 text-base font-medium">👥 <span className="ml-2">{TYPES[g.type]}</span></span>;
+      case "chat":
+        return (
+          <button type="button" role="switch" aria-checked={g.chat_enabled} aria-label={`Chat de ${g.name}`} disabled={!isAdmin || g.type === "channel"}
+            title={g.type === "channel" ? "Los canales son de solo envío" : undefined}
+            onClick={() => (g.chat_enabled ? setChat(g.id, false) : setChatFor(g))}
+            className={`relative h-6 w-11 rounded-full transition ${g.chat_enabled ? "bg-green-600" : "bg-slate-200"} disabled:opacity-50`}>
+            <span className={`absolute top-0.5 h-5 w-5 rounded-full bg-white shadow transition-all ${g.chat_enabled ? "left-[22px]" : "left-0.5"}`} />
+          </button>
+        );
       case "capacity":
         return (
           <button type="button" role="switch" aria-checked={g.auto_capacity} aria-label={`Capacidad de ${g.name}`} disabled={!isAdmin}
@@ -233,6 +266,27 @@ export function GroupsTable({ groups, devices, isAdmin }: { groups: WaGroup[]; d
           </tbody>
         </table>
       </div>
+
+      {chatFor && (
+        <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/40 p-4" role="dialog" aria-modal="true" aria-label="Activar chat">
+          <div className="w-full max-w-md rounded-2xl bg-white p-6 shadow-xl">
+            <h2 className="mb-1 text-lg font-bold">Activar el chat de «{chatFor.name}»</h2>
+            <p className="mb-4 text-sm text-slate-600">Los mensajes del grupo se verán en <b>Mensajes</b> y podrás responder desde el CRM. ¿Qué quieres guardar?</p>
+            <button disabled={chatBusy} onClick={() => enableChat(chatFor, false)}
+              className="mb-2 w-full rounded-xl border p-4 text-left hover:border-indigo-400 disabled:opacity-60">
+              <span className="block font-semibold">Solo desde ahora</span>
+              <span className="text-sm text-slate-600">Se guarda lo que se escriba a partir de este momento.</span>
+            </button>
+            <button disabled={chatBusy} onClick={() => enableChat(chatFor, true)}
+              className="w-full rounded-xl border p-4 text-left hover:border-indigo-400 disabled:opacity-60">
+              <span className="block font-semibold">También el historial anterior</span>
+              <span className="text-sm text-slate-600">Además trae hasta los últimos 500 mensajes que guarde el dispositivo (solo texto; los archivos antiguos se muestran como marcador).</span>
+            </button>
+            {chatBusy && <p className="mt-3 text-sm text-slate-600">Activando…</p>}
+            <button disabled={chatBusy} onClick={() => setChatFor(null)} className="mt-4 text-sm text-slate-600 hover:underline">Cancelar</button>
+          </div>
+        </div>
+      )}
 
       {importOpen && <ImportDialog devices={devices} onClose={() => setImportOpen(false)} />}
     </div>
