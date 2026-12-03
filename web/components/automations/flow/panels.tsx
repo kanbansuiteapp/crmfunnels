@@ -46,7 +46,7 @@ function MessageForm({ c, set, orgId, canEdit }: { c: Cfg; set: (p: Cfg) => void
   return (
     <div>
       <p className={label}>Tipo de mensaje</p>
-      <div role="tablist" aria-label="Tipo de mensaje" className="nodrag mb-3 grid grid-cols-5 divide-x overflow-hidden rounded-lg border text-center text-[11px]">
+      <div role="tablist" aria-label="Tipo de mensaje" className="nodrag mb-3 grid grid-cols-4 divide-x overflow-hidden rounded-lg border text-center text-[11px]">
         {MODES.map((m) => (
           <button key={m.id} type="button" role="tab" aria-selected={mode === m.id} disabled={!canEdit}
             onClick={() => mode !== m.id && set({ mode: m.id, media_path: "", media_name: "", media_mime: "" })}
@@ -54,9 +54,6 @@ function MessageForm({ c, set, orgId, canEdit }: { c: Cfg; set: (p: Cfg) => void
             <span className="block text-base" aria-hidden>{m.icon}</span>{m.label}
           </button>
         ))}
-        <button type="button" disabled title="Próximamente" className="cursor-not-allowed px-1 py-2 text-slate-300">
-          <span className="block text-base" aria-hidden>👤</span>Contacto
-        </button>
       </div>
 
       {mode !== "text" && (
@@ -182,12 +179,6 @@ export function PickerBody({ onPick }: { onPick: (k: Kind) => void }) {
       <h3 className="mb-2 text-sm font-semibold">Texto</h3>
       <div className="mb-4 flex flex-wrap gap-2"><Chip kind="send_message" onPick={() => onPick("send_message")} /></div>
 
-      <h3 className="mb-2 text-sm font-semibold">Preguntas</h3>
-      <div className="mb-4 flex flex-wrap gap-2">
-        <Chip text="Múltiple" icon="❔" disabled />
-        <Chip text="Simple" icon="❔" disabled />
-      </div>
-
       <h3 className="mb-2 text-sm font-semibold">Acciones</h3>
       <div className="flex flex-wrap gap-2">
         <Chip kind="wait" onPick={() => onPick("wait")} />
@@ -201,9 +192,7 @@ export function PickerBody({ onPick }: { onPick: (k: Kind) => void }) {
         )}
         <Chip kind="assign" onPick={() => onPick("assign")} />
         <Chip kind="condition" onPick={() => onPick("condition")} />
-        <Chip text="Iniciar automatización" icon="➡️" disabled />
         <Chip kind="rotator" onPick={() => onPick("rotator")} />
-        <Chip text="Templates" icon="📋" disabled />
         <Chip kind="ai" onPick={() => onPick("ai")} />
       </div>
     </div>
