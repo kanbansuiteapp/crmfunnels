@@ -73,7 +73,7 @@ export function StepNode({ id, data, selected }: NodeProps) {
   const d = data as StepNodeData;
   const m = META[d.kind];
   return (
-    <div style={{ width: NODE_W }}
+    <div style={{ width: NODE_W, boxSizing: "border-box" }}
       className={`rounded-2xl border bg-white p-4 shadow-md ${selected ? "ring-2 ring-indigo-300" : ""} ${d.invalid ? "border-red-400 ring-2 ring-red-200" : ""}`}>
       <Handle type="target" position={Position.Left} className="!left-[-8px] !h-4 !w-4 !border-2 !border-white !bg-slate-400" aria-label="Entrada" />
       <div className="mb-3 flex items-center gap-2">
@@ -84,7 +84,9 @@ export function StepNode({ id, data, selected }: NodeProps) {
         )}
       </div>
 
+      <div className="w-full min-w-0 max-w-full [&_*]:min-w-0 [&_input]:max-w-full [&_textarea]:max-w-full [&_select]:max-w-full">
       <StepForm kind={d.kind} config={d.config} agents={f.agents} orgId={f.orgId} canEdit={f.canEdit} onChange={(c) => f.setConfig(id, c)} />
+      </div>
       {d.invalid && <p className="mt-2 text-xs text-red-600" role="alert">Completa este paso: {validateStep(d.kind, d.config)}.</p>}
 
       {d.kind === "condition" ? (
